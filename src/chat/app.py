@@ -523,12 +523,35 @@ def _build_search_table(refs: list, language: str = "de") -> str:
         header = "| No. | Title | Type | Description | Date | Actions |"
     sep = "|--:|---|---|---|---|---|"
 
+    # Type name translations for English tables
+    _TYPE_EN = {
+        "Kleine Anfrage": "Minor Inquiry", "Große Anfrage": "Major Inquiry",
+        "Gesetzentwurf": "Draft Bill", "Gesetzgebung": "Legislation",
+        "Antrag": "Motion", "Antwort": "Answer",
+        "Beschlussempfehlung": "Committee Recommendation",
+        "Bericht": "Report", "Unterrichtung": "Government Report",
+        "Schriftliche Frage": "Written Question", "Mündliche Frage": "Oral Question",
+        "Entschließungsantrag": "Resolution Motion", "Verordnung": "Regulation",
+        "Rechtsverordnung": "Ordinance", "Änderungsantrag": "Amendment",
+        "Beschlussempfehlung und Bericht": "Committee Recommendation & Report",
+        "Plenarprotokoll": "Plenary Transcript", "Stellungnahme": "Official Opinion",
+        "Petition": "Petition", "Aktuelle Stunde": "Topical Debate",
+        "EU-Vorlage": "EU Proposal", "Regierungserklärung": "Government Statement",
+        "Befragung der Bundesregierung": "Government Questioning",
+    }
+
     rows = []
     for i, ref in enumerate(refs, 1):
         title = ref.get("full_title", ref.get("title", ""))
         title = " ".join(title.split()).replace("|", "–")
         dtype = ref.get("dtype", "")
-        desc = ref.get("desc", "") or dtype
+        # Re-derive description and type name in the correct language
+        if language == "en":
+            display_type = _TYPE_EN.get(dtype, dtype)
+            desc = _doc_type_description(dtype, "en") or display_type
+        else:
+            display_type = dtype
+            desc = ref.get("desc", "") or _doc_type_description(dtype, "de") or dtype
         datum = ref.get("datum", "")
         pdf = ref.get("pdf", "")
         doc_type = ref.get("type", "Drucksachen")
@@ -546,7 +569,7 @@ def _build_search_table(refs: list, language: str = "de") -> str:
         parts.append(f"[🤖 AI](ai:{doc_type}:{doc_id}:{doc_nr})")
         parts.append(f"[👤 Bürger:innen](ci:{doc_type}:{doc_id}:{doc_nr})")
         actions = " ".join(parts)
-        rows.append(f"| {i} | {title} | {dtype} | {desc} | {datum} | {actions} |")
+        rows.append(f"| {i} | {title} | {display_type} | {desc} | {datum} | {actions} |")
 
     table = "\n".join([header, sep] + rows)
 
@@ -585,7 +608,7 @@ async def _translate_table_to_english(table_md: str, client) -> str:
 
 
 # Plain-language descriptions of parliamentary document types for non-experts
-_DOC_TYPE_DESCRIPTIONS = {
+_DOC_TYPE_DESCRIPTIONS_DE = {
     "Kleine Anfrage": "Fragen einer Fraktion an die Regierung",
     "Große Anfrage": "Umfangreiche Anfrage mit Debatte",
     "Gesetzentwurf": "Vorschlag für ein neues Gesetz oder Gesetzesänderung",
@@ -610,17 +633,48 @@ _DOC_TYPE_DESCRIPTIONS = {
     "EU-Vorlage": "EU-Gesetzesvorlage zur Beratung",
     "Regierungserklärung": "Erklärung der Regierung im Plenum",
     "Mündliche Frage (Plenum)": "Frage in der Fragestunde im Plenum",
+    "Befragung der Bundesregierung": "Befragung der Bundesregierung",
 }
 
-def _doc_type_description(dtype: str) -> str:
+_DOC_TYPE_DESCRIPTIONS_EN = {
+    "Kleine Anfrage": "Minor inquiry by a parliamentary group",
+    "Große Anfrage": "Major inquiry requiring parliamentary debate",
+    "Gesetzentwurf": "Draft bill for a new law or amendment",
+    "Gesetzgebung": "Legislative procedure in the Bundestag",
+    "Antrag": "Motion requesting government or parliamentary action",
+    "Antwort": "Government response to an inquiry",
+    "Beschlussempfehlung": "Committee recommendation for a vote",
+    "Bericht": "Informational report on a topic",
+    "Unterrichtung": "Government notification to the Bundestag",
+    "Schriftliche Frage": "Written question by an MP to the government",
+    "Mündliche Frage": "Oral question during plenary Q&A session",
+    "Entschließungsantrag": "Resolution motion expressing parliamentary opinion",
+    "Verordnung": "Legally binding government regulation",
+    "Rechtsverordnung": "Binding government ordinance",
+    "Änderungsantrag": "Amendment to a draft bill",
+    "Beschlussempfehlung und Bericht": "Committee recommendation with rationale",
+    "Plenarprotokoll": "Verbatim transcript of a plenary session",
+    "Stellungnahme": "Official opinion of an institution",
+    "Wahlvorschlag": "Nomination for election of a person",
+    "Petition": "Citizen petition to the Bundestag",
+    "Aktuelle Stunde": "Topical debate on a current issue",
+    "EU-Vorlage": "EU legislative proposal for consultation",
+    "Regierungserklärung": "Government statement in plenary",
+    "Mündliche Frage (Plenum)": "Oral question during plenary Q&A session",
+    "Befragung der Bundesregierung": "Questioning of the Federal Government",
+}
+
+# Keep backward compat alias
+_DOC_TYPE_DESCRIPTIONS = _DOC_TYPE_DESCRIPTIONS_DE
+
+def _doc_type_description(dtype: str, language: str = "de") -> str:
     """Return a plain-language description for a document type."""
     if not dtype:
         return ""
-    # Exact match first
-    if dtype in _DOC_TYPE_DESCRIPTIONS:
-        return _DOC_TYPE_DESCRIPTIONS[dtype]
-    # Partial match
-    for key, desc in _DOC_TYPE_DESCRIPTIONS.items():
+    descs = _DOC_TYPE_DESCRIPTIONS_EN if language == "en" else _DOC_TYPE_DESCRIPTIONS_DE
+    if dtype in descs:
+        return descs[dtype]
+    for key, desc in descs.items():
         if key in dtype or dtype in key:
             return desc
     return ""
@@ -1431,7 +1485,17 @@ _OUTPUT_EN = """
 - Keep link formats unchanged ([🤖 AI](ai:...), [👤 Bürger:innen](ci:...)).
 - Translate types: Kleine Anfrage->Minor Inquiry, Gesetzentwurf->Draft Bill, Antrag->Motion,
   Beschlussempfehlung->Committee Recommendation, Schriftliche Frage->Written Question.
-- Follow-up actions in English."""
+- Follow-up actions in English.
+- Use these English section headers instead of German ones:
+  📋 Überblick -> 📋 Overview
+  🎯 Kernpunkte -> 🎯 Key Points
+  👥 Hauptakteure -> 👥 Key Actors
+  💰 Finanzielle Aspekte -> 💰 Financial Aspects
+  ⚡ Auswirkungen und nächste Schritte -> ⚡ Impact & Next Steps
+  🔍 Was bedeutet das konkret? -> 🔍 What does this mean in practice?
+  💡 Wer ist betroffen? -> 💡 Who is affected?
+  📌 Was ändert sich? -> 📌 What changes?
+  ⏳ Zeitlicher Rahmen -> ⏳ Timeline"""
 
 
 # Lightweight translation prompt for search-only tables (English mode)
@@ -1666,13 +1730,13 @@ def _build_phase1_prompt(language: str = "de") -> str:
 def _build_phase2_prompt(language: str = "de", search_only: bool = False,
                         citizen_impact: bool = False, summary: bool = False) -> str:
     """Task-specific prompt for Phase 2 answer generation."""
+    lang = _OUTPUT_EN if language == "en" else _OUTPUT_DE
     if search_only:
         return _SEARCH_TABLE_PROMPT_EN if language == "en" else _SEARCH_TABLE_PROMPT_DE
     if citizen_impact:
-        return _CITIZEN_IMPACT_PROMPT
+        return _CITIZEN_IMPACT_PROMPT + lang
     if summary:
-        return _SUMMARY_PROMPT
-    lang = _OUTPUT_EN if language == "en" else _OUTPUT_DE
+        return _SUMMARY_PROMPT + lang
     return _PHASE1_PROMPT + _ANALYSIS_PROMPT + _TABLE_FORMAT + _FOLLOWUP_PROMPT + lang
 
 CHAT_MODEL = os.getenv("OPENAI_MODEL", "gpt-5-mini")
@@ -2046,15 +2110,11 @@ async def chat_stream(request: ChatRequest, raw_request: Request):
                 "search_only": True,
                 "server_formatted": True,
                 "n_results": len(collected_refs),
-                "model": "gpt-5-mini (translate)" if _is_english else "server-side (no AI)",
+                "model": "server-side (no AI)",
             }) + "\n\n"
             yield "data: " + json.dumps({"phase": "first_token", "ttft": 0.0}) + "\n\n"
 
             table_md = _build_search_table(collected_refs, request.language)
-
-            # Translate table content to English via LLM if needed
-            if _is_english:
-                table_md = await _translate_table_to_english(table_md, client)
 
             clean_content, followup = _extract_followup_actions(table_md)
 
