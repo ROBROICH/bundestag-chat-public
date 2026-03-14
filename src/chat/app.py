@@ -589,22 +589,55 @@ def _build_search_table(refs: list, language: str = "de") -> str:
     return heading + table + "\n\n" + followup_html
 
 
-async def _translate_table_to_english(table_md: str, client) -> str:
-    """Translate a German search results table to English via a lightweight LLM call."""
+async def _translate_titles_to_english(table_md: str, client) -> str:
+    """Translate only the German document titles in a search table to English.
+    Extracts titles, sends a single batch translation, replaces in-place.
+    Much cheaper than translating the entire table.
+    """
+    import re as _re
+    # Extract titles from table rows: | Nr | TITLE | Type | ...
+    rows = table_md.split("\n")
+    titles = []
+    title_rows = []
+    for idx, row in enumerate(rows):
+        cells = row.split("|")
+        if len(cells) >= 4 and cells[1].strip().isdigit():
+            title = cells[2].strip()
+            if title and any(c.isalpha() for c in title):
+                titles.append(title)
+                title_rows.append((idx, title))
+
+    if not titles:
+        return table_md
+
     try:
+        prompt = (
+            "Translate these German parliamentary document titles to English. "
+            "Return ONLY the translations, one per line, in the same order. "
+            "Keep proper nouns, abbreviations and legal terms recognizable.\n\n"
+            + "\n".join(f"{i+1}. {t}" for i, t in enumerate(titles))
+        )
         resp = await client.chat.completions.create(
             model=CHAT_MODEL,
-            messages=[
-                {"role": "system", "content": _TRANSLATE_TABLE_PROMPT},
-                {"role": "user", "content": table_md},
-            ],
-            max_completion_tokens=4096,
+            messages=[{"role": "user", "content": prompt}],
+            max_completion_tokens=2048,
         )
-        translated = resp.choices[0].message.content
-        return translated if translated else table_md
+        translated_text = resp.choices[0].message.content or ""
+        # Parse numbered lines
+        trans_lines = []
+        for line in translated_text.strip().split("\n"):
+            cleaned = _re.sub(r'^\d+[\.\)]\s*', '', line.strip())
+            if cleaned:
+                trans_lines.append(cleaned)
+
+        if len(trans_lines) == len(title_rows):
+            for (row_idx, orig_title), new_title in zip(title_rows, trans_lines):
+                rows[row_idx] = rows[row_idx].replace(orig_title, new_title, 1)
+            return "\n".join(rows)
     except Exception as e:
-        logger.warning("Translation failed, returning German table: %s", e)
-        return table_md
+        logger.warning("Title translation failed: %s", e)
+
+    return table_md
 
 
 # Plain-language descriptions of parliamentary document types for non-experts
@@ -2110,11 +2143,15 @@ async def chat_stream(request: ChatRequest, raw_request: Request):
                 "search_only": True,
                 "server_formatted": True,
                 "n_results": len(collected_refs),
-                "model": "server-side (no AI)",
+                "model": "gpt-5-mini (titles)" if _is_english else "server-side (no AI)",
             }) + "\n\n"
             yield "data: " + json.dumps({"phase": "first_token", "ttft": 0.0}) + "\n\n"
 
             table_md = _build_search_table(collected_refs, request.language)
+
+            # Translate document titles to English via lightweight LLM call
+            if _is_english:
+                table_md = await _translate_titles_to_english(table_md, client)
 
             clean_content, followup = _extract_followup_actions(table_md)
 
