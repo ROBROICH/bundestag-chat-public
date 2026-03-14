@@ -1,0 +1,28 @@
+# Environment
+.env
+.env.*
+!env.template
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+.venv/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Cache and logs
+data/cache/
+*.log
+*.tmp
+temp/
+
+# Local config
+.claude/
